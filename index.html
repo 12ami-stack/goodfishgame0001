@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>全画面・魚とりゲーム</title>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #031026; overflow: hidden; user-select: none; -webkit-user-select: none; }
+        canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+        #ui { position: absolute; top: 20px; left: 20px; color: #e0f7fa; font-family: sans-serif; font-size: 22px; font-weight: bold; pointer-events: none; text-shadow: 2px 2px 4px #000; letter-spacing: 1px; line-height: 1.5; }
+        #limit-ui { font-size: 18px; color: #00ffff; }
+        #limit-ui.warning { color: #ff3333; text-shadow: 0 0 8px #ff0000; }
+    </style>
+</head>
+<body>
+<div id="ui">
+    <div>獲得数: <span id="score">0</span> / 6 匹</div>
+    <div id="limit-ui">残り岩: <span id="rem-blocks">50</span> / 50</div>
+</div>
+<canvas id="gameCanvas"></canvas>
+<script>
+const canvas = document.getElementById('gameCanvas'), ctx = canvas.getContext('2d'), scoreDisplay = document.getElementById('score'), remBlocksDisplay = document.getElementById('rem-blocks'), limitUi = document.getElementById('limit-ui');
+let width, height, grid = [], cols, rows, fishList = [], player = { drawing: false, path: [] }, gameTime = 0;
+let caughtCount = 0;
+const gridSize = 20;
+let totalRocksLeft = 50; 
+
+function resize() {
+    width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight;
+    cols = Math.floor(width / gridSize); rows = Math.floor(height / gridSize);
+    
+    grid = Array.from({length: cols}, (_, x) => 
+        Array.from({length: rows}, (_, y) => 
+            (x === 0 || x === cols - 1 || y === 0 || y === rows - 1) ? 2 : 0
+        )
+    );
+    
+    fishList = [];
+    for (let i = 0; i < 6; i++) fishList.push(new Fish());
+    caughtCount = 0;
+    totalRocksLeft = 50; 
+    if(scoreDisplay) scoreDisplay.innerText = caughtCount;
+    updateRockUI();
+}
+window.addEventListener('resize', resize);
+
+function updateRockUI() {
+    if (!remBlocksDisplay) return;
+    const currentDrawingCount = player.drawing ? player.path.length : 0;
+    const displayValue = Math.max(0, totalRocksLeft - currentDrawingCount);
+    
+    remBlocksDisplay.innerText = displayValue;
+    if (displayValue === 0) {
+        limitUi.classList.add('warning');
+    } else {
+        limitUi.classList.remove('warning');
+    }
+}
+
+class Fish {
+    constructor() {
+        this.x = width / 2; this.y = height / 2;
+        this.vx = (Math.random() - 0.5) * 5; this.vy = (Math.random() - 0.5) * 5;
+        this.size = 22; this.speed = 0.8 + Math.random() * 0.5;
+        this.alive = true;
+    }
+    update() {
+        if (!this.alive) return;
+        this.x += this.vx * this.speed; this.y += this.vy * this.speed;
+        this.angle = Math.atan2(this.vy, this.vx);
+        
+        const gX = Math.floor(this.x / gridSize), gY = Math.floor(this.y / gridSize);
+        if (gX >= 0 && gX < cols && gY >= 0 && gY < rows && grid[gX][gY] === 2) {
+            this.vx *= -1; this.vy *= -1; this.x += this.vx * 2; this.y += this.vy * 2;
+        }
+    }
+    draw() {
+        if (!this.alive) return;
+        ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle);
+        let grad = ctx.createRadialGradient(0, 0, 2, 0, 0, this.size);
+        grad.addColorStop(0, '#001a33'); grad.addColorStop(0.4, '#004080'); grad.addColorStop(1, 'rgba(0,8,20,0.6)');
+        ctx.fillStyle = grad; ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 5;
+        ctx.beginPath(); ctx.ellipse(0, 0, this.size, this.size * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+        [-1, 1].forEach(s => {
+            ctx.beginPath(); ctx.moveTo(-this.size*0.1, s*this.size*0.3);
+            ctx.quadraticCurveTo(this.size*0.2, s*this.size*0.7, this.size*0.5, s*this.size*0.4);
+            ctx.quadraticCurveTo(this.size*0.2, s*this.size*0.2, -this.size*0.1, s*this.size*0.3); ctx.fill();
+        });
+        ctx.translate(-this.size * 0.9, 0); ctx.rotate(Math.sin(gameTime * 0.2 * this.speed) * 0.4);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-this.size*0.6, -this.size*0.5);
+        ctx.quadraticCurveTo(-this.size*0.4, 0, -this.size*0.6, this.size*0.5); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+}
+
+resize();
+
+function handleEvent(e) {
+    const rect = canvas.getBoundingClientRect();
+    const t = e.touches ? e.touches : e;
+    const gx = Math.max(0, Math.min(Math.floor((t.clientX - rect.left) / gridSize), cols - 1));
+    const gy = Math.max(0, Math.min(Math.floor((t.clientY - rect.top) / gridSize), rows - 1));
+    
+    if (e.type === 'mousedown' || e.type === 'touchstart') {
+        if (totalRocksLeft <= 0) return;
+        player.drawing = true; 
+        player.path = [{x: gx, y: gy}]; 
+        updateRockUI();
+    } else if (player.drawing && e.type.includes('move')) {
+        if (player.path.length >= totalRocksLeft) return;
+
+        const last = player.path[player.path.length - 1];
+        if (last && (gx !== last.x || gy !== last.y)) {
+            if (grid[gx]?.[gy] !== 2) {
+                if (!player.path.some(p => p.x === gx && p.y === gy)) {
+                    player.path.push({x: gx, y: gy});
+                    updateRockUI();
+                }
+            }
+        }
+    }
+}
+
+function endDrawing() {
+    if (!player.drawing) return; 
+    player.drawing = false;
+    
+    if (player.path.length > 0) {
+        player.path.forEach(p => grid[p.x][p.y] = 2);
+        
+        totalRocksLeft -= player.path.length;
+        if (totalRocksLeft < 0) totalRocksLeft = 0;
+
+        let aliveFish = fishList.filter(f => f.alive);
+        
+        aliveFish.forEach(f => {
+            let fx = Math.max(0, Math.min(Math.floor(f.x / gridSize), cols - 1));
+            let fy = Math.max(0, Math.min(Math.floor(f.y / gridSize), rows - 1));
+            
+            if (grid[fx][fy] === 2) {
+                f.alive = false;
+                caughtCount++;
+                return;
+            }
+
+            let visited = Array.from({length: cols}, () => Array(rows).fill(false));
+            let queue = [{x: fx, y: fy}];
+            visited[fx][fy] = true;
+            let isEnclosed = true; 
+            let totalAccessibleCells = 0;
+
+            while (queue.length > 0) {
+                let curr = queue.shift();
+                totalAccessibleCells++;
+
+                if (totalAccessibleCells > (cols * rows) / 2) {
+                    isEnclosed = false;
+                    break;
+                }
+
+                let dirs = [
+                    {x: curr.x + 1, y: curr.y}, {x: curr.x - 1, y: curr.y},
+                    {x: curr.x, y: curr.y + 1}, {x: curr.x, y: curr.y - 1}
+                ];
+
+                for (let d of dirs) {
+                    if (d.x >= 0 && d.x < cols && d.y >= 0 && d.y < rows) {
+                        if (grid[d.x][d.y] !== 2 && !visited[d.x][d.y]) {
+                            visited[d.x][d.y] = true;
+                            queue.push(d);
+                        }
+                    }
+                }
+            }
+
+            if (isEnclosed) {
+                f.alive = false; 
+                caughtCount++;
+            }
+        });
+
+        scoreDisplay.innerText = caughtCount;
+
+        if (caughtCount >= 6) {
+            setTimeout(() => {
+                alert("すべての魚を捕まえた！クリア！");
+                resize();
+            }, 100);
+        }
+        // 岩が0個になったときのアラート・リセット処理（ゲームオーバー判定）を削除しました
+    }
+    player.path = [];
+    updateRockUI();
+}
+
+['mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach(name => canvas.addEventListener(name, handleEvent, {passive: true}));
+['mouseup', 'touchend'].forEach(name => window.addEventListener(name, endDrawing));
+
+function loop() {
+    gameTime++;
+    let bg = ctx.createLinearGradient(0, 0, 0, height); bg.addColorStop(0, '#0a3663'); bg.addColorStop(0.5, '#041d3d'); bg.addColorStop(1, '#010b1a');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(255,255,255,0.02)';
+    for(let i=0; i<3; i++) {
+        let s = Math.sin(gameTime * 0.01 + i) * 50; ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(width*0.3+s, height*0.2, width*0.7-s, height*0.1, width, height*0.3); ctx.lineTo(width, 0); ctx.fill();
+    }
+    
+    for (let x = 0; x < cols; x++) {
+        for (let y = 0; y < rows; y++) {
+            if (grid[x][y] === 2) {
+                ctx.fillStyle = 'rgba(0, 168, 150, 0.75)'; ctx.fillRect(x * gridSize, y * gridSize, gridSize - 1, gridSize - 1);
+                ctx.strokeStyle = 'rgba(143, 240, 224, 0.3)'; ctx.strokeRect(x * gridSize, y * gridSize, gridSize, gridSize);
+            }
+        }
+    }
+    
+    if (player.drawing) {
+        ctx.strokeStyle = player.path.length >= totalRocksLeft ? '#ff3333' : '#00ffff'; 
+        ctx.lineWidth = 4; 
+        ctx.shadowColor = player.path.length >= totalRocksLeft ? '#ff3333' : '#00ffff'; 
+        ctx.shadowBlur = 10; 
+        ctx.beginPath();
+        player.path.forEach((p, i) => i === 0 ? ctx.moveTo(p.x*gridSize+gridSize/2, p.y*gridSize+gridSize/2) : ctx.lineTo(p.x*gridSize+gridSize/2, p.y*gridSize+gridSize/2));
+        ctx.stroke(); ctx.shadowBlur = 0;
+    }
+    
+    fishList.forEach(fish => {
+        fish.update(); fish.draw();
+    });
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
